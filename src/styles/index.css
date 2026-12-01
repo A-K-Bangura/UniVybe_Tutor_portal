@@ -2055,3 +2055,12 @@ main#main:has(.builder) {
 .designation-footer p { flex: 1 1 250px; color: var(--text-muted); margin: 0; }
 .designation-footer button { flex: 0 0 auto; align-self: center; }
 @media (max-width: 600px) { .designation-fields { grid-template-columns: minmax(0,1fr); } .designation-search label { max-width: none; } }
+
+.button-editor > .form-grid label { display: grid; gap: 8px; }
+.button-reveal { display: grid; gap: 12px; justify-items: start; padding: 16px; border: 1px solid var(--border); border-radius: 10px; margin: 16px 0; }
+.button-reveal p { margin: 0; }
+.button-reveal progress { width: min(100%,320px); }
+.reveal-track { position: relative; height: 52px; width: min(100%,320px); background: var(--background); border: 1px solid var(--border); border-radius: 28px; }
+.reveal-handle { position: absolute; width: 48px; height: 48px; padding: 0; border-radius: 50%; touch-action: pan-y; transition: left .15s; }
+.reveal-handle:active { transition: none; }
+@media(prefers-reduced-motion: reduce) { .reveal-handle { transition: none; } }

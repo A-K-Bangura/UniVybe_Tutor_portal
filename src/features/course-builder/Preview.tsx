@@ -14,8 +14,26 @@ import { MediaPreview, LinkPreviews } from "../../shared/media/MediaPreview";
 import { blockLink } from "./blocks";
 import { AcademicModuleSummary } from "../academic-modules/Summary";
 import { AudioPlayer } from "./AudioPlayer";
+import { ButtonReveal } from "./ButtonReveal";
 import { hasHtml, lessonHtml, lessonText } from "./richText";
-export function Block({ data }: { data: RecordData }) {
+export function Block({
+  data,
+  revealButton,
+}: {
+  data: RecordData;
+  revealButton?: RecordData;
+}) {
+  if (revealButton)
+    return (
+      <ButtonReveal
+        data={{
+          content_type: "button",
+          media_metadata: revealButton,
+          reveal_block: data,
+        }}
+      />
+    );
+  if (data.content_type === "button") return <ButtonReveal data={data} />;
   if (data.content_type === "audio")
     return (
       <AudioPlayer

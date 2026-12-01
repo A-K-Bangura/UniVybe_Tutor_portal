@@ -19,12 +19,14 @@ export function AudioPlayer({ data }: { data: RecordData }) {
   const [loaded, setLoaded] = useState(false);
   const metadata = object(data.media_metadata);
   const duration = Number(metadata.duration_seconds) || 0;
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const element = audio.current;
+    return () => {
       controller.current?.abort();
-    },
-    [],
-  );
+      element?.pause();
+      element?.removeAttribute("src");
+    };
+  }, []);
   async function play() {
     const element = audio.current;
     if (!element) return;

@@ -27,21 +27,72 @@ import { DataView, ErrorPanel, Modal } from "../../shared/ui/primitives";
 import { MediaField } from "../../shared/uploads/MediaField";
 import { LessonRichText } from "./LessonRichText";
 import { hasHtml, lessonText, richTextTypes } from "./richText";
-
-export function BlockForm({
-  initial,
-  submit,
-  onDirty,
-  checkLatest,
-  onLoaded,
-}: {
+import { ButtonForm } from "./ButtonForm";
+export interface BlockFormProps {
   initial: RecordData;
   submit: (values: RecordData) => Promise<void>;
   onDirty: (dirty: boolean) => void;
   checkLatest: () => Promise<RecordData[]>;
   onLoaded: (record: RecordData) => void;
-}) {
-  const form = useForm<BlockValues>({ defaultValues: blockDefaults(initial) });
+  externalDirty?: boolean;
+  buttonPreview?: RecordData;
+  lockType?: boolean;
+  onButton?: (draft: BlockValues) => void;
+  onExitButton?: (type: string) => void;
+  draftValues?: BlockValues;
+  onActivity?: (active: boolean) => void;
+}
+export function BlockForm(props: BlockFormProps) {
+  const [button, setButton] = useState(props.initial.content_type === "button");
+  const [draft, setDraft] = useState<BlockValues>();
+  return button ? (
+    <ButtonForm
+      {...props}
+      onExitButton={
+        !props.initial.id
+          ? (type) => {
+              setDraft((previous) => ({
+                ...(previous || blockDefaults(props.initial)),
+                content_type: type,
+              }));
+              setButton(false);
+            }
+          : undefined
+      }
+    />
+  ) : (
+    <PlainBlockForm
+      {...props}
+      draftValues={draft}
+      externalDirty={props.externalDirty || !!draft}
+      onButton={
+        !props.initial.id
+          ? (values) => {
+              setDraft(values);
+              setButton(true);
+            }
+          : undefined
+      }
+    />
+  );
+}
+
+export function PlainBlockForm({
+  initial,
+  submit,
+  onDirty,
+  checkLatest,
+  onLoaded,
+  externalDirty = false,
+  lockType = false,
+  onButton,
+  buttonPreview,
+  draftValues,
+  onActivity,
+}: BlockFormProps) {
+  const form = useForm<BlockValues>({
+    defaultValues: draftValues || blockDefaults(initial),
+  });
   const live = useWatch({ control: form.control }) as BlockValues;
   const { isDirty, isSubmitting, errors } = form.formState;
   const [error, setError] = useState<unknown>();
@@ -57,8 +108,11 @@ export function BlockForm({
   const [progress, setProgress] = useState("");
   const [pendingType, setPendingType] = useState("");
   const [richBackup, setRichBackup] = useState("");
-  const dirty = isDirty || recording || !!audioFile;
+  const dirty = externalDirty || isDirty || recording || !!audioFile;
   const blocker = useBlocker(dirty && !isSubmitting && !replacing);
+  useEffect(() => {
+    onActivity?.(isSubmitting || recording || replacing || uncertain);
+  }, [onActivity, isSubmitting, recording, replacing, uncertain]);
   useEffect(() => {
     onDirty(dirty);
     const warn = (event: BeforeUnloadEvent) => {
@@ -235,8 +289,14 @@ export function BlockForm({
               <label htmlFor="block-content-type">Content type *</label>
               <select
                 id="block-content-type"
-                disabled={initial.content_type === "audio" || recording}
+                disabled={
+                  lockType || initial.content_type === "audio" || recording
+                }
                 {...form.register("content_type")}
+                onChange={(e) => {
+                  if (e.target.value === "button") onButton?.(form.getValues());
+                  else void form.register("content_type").onChange(e);
+                }}
               >
                 {blockTypes
                   .filter(
@@ -248,6 +308,7 @@ export function BlockForm({
                   .map((type) => (
                     <option key={type}>{type}</option>
                   ))}
+                {onButton && <option value="button">button</option>}
               </select>
               {fieldError("content_type")}
             </div>
@@ -493,6 +554,7 @@ export function BlockForm({
           <section className="form-section" aria-label="Block preview">
             <h3>Local presentation preview</h3>
             <Block
+              revealButton={buttonPreview}
               data={{
                 ...live,
                 media_metadata: link

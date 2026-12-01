@@ -227,16 +227,18 @@ async function builder(
     await page
       .getByRole("button", {
         name:
-          block.content_type === "audio" &&
-          (block.media_metadata as RecordData)?.title
-            ? String((block.media_metadata as RecordData).title)
-            : block.title
-              ? String(block.title)
-              : block.text_type === "prompt"
-                ? "Prompt block"
-                : block.text_type === "link"
-                  ? "Link block"
-                  : "text block",
+          block.content_type === "button"
+            ? String((block.media_metadata as RecordData).label)
+            : block.content_type === "audio" &&
+                (block.media_metadata as RecordData)?.title
+              ? String((block.media_metadata as RecordData).title)
+              : block.title
+                ? String(block.title)
+                : block.text_type === "prompt"
+                  ? "Prompt block"
+                  : block.text_type === "link"
+                    ? "Link block"
+                    : "text block",
         exact: true,
       })
       .click();
@@ -829,4 +831,276 @@ test("audio previews request a fresh link on play and resume without autoplay", 
       ["serious", "critical"].includes(v.impact || ""),
     ),
   ).toEqual([]);
+});
+
+test("button creation wraps reveal payload and existing buttons edit reveal by its own ID", async ({
+  page,
+}) => {
+  const { writes } = await builder(page);
+  await page
+    .getByLabel("Content type *", { exact: true })
+    .selectOption("button");
+  await page.getByLabel("Button label *", { exact: true }).fill("Show example");
+  await page.getByLabel("Button gesture").selectOption("hold");
+  await page.getByLabel("Text type", { exact: true }).selectOption("formula");
+  await page.getByLabel("Content", { exact: true }).fill("x^2");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({
+    content_type: "button",
+    media_metadata: { label: "Show example", gesture: "hold" },
+    reveal: { content_type: "text", text_type: "formula", content: "x^2" },
+    mini_lesson_id: 30,
+  });
+  expect(writes[0]).not.toHaveProperty("media_url");
+});
+for (const gesture of ["tap", "hold", "double_tap", "slide"])
+  test(`button ${gesture} preview opens, cancels and supports keyboard`, async ({
+    page,
+  }) => {
+    const { writes } = await builder(page, {
+      id: 40,
+      content_type: "button",
+      media_metadata: { label: "Show answer", gesture },
+      reveal_block: {
+        id: 41,
+        content_type: "text",
+        text_type: "formula",
+        content: "x^2",
+        is_published: true,
+      },
+    });
+    const trigger = page.locator(".button-reveal").getByRole("button", {
+      name: "Show answer",
+      exact: true,
+    });
+    const dialog = page.getByRole("dialog", {
+      name: "Show answer",
+      exact: true,
+    });
+    if (gesture === "hold") {
+      await trigger.hover();
+      await page.mouse.down();
+      await page.waitForTimeout(150);
+      await page.mouse.up();
+      await expect(dialog).toHaveCount(0);
+      await trigger.hover();
+      await page.mouse.down();
+      await expect(dialog).toBeVisible();
+      await page.mouse.up();
+    } else if (gesture === "double_tap") {
+      await trigger.click();
+      await expect(dialog).toHaveCount(0);
+      await trigger.dblclick();
+    } else if (gesture === "slide") {
+      const handle = page.getByRole("button", { name: "Slide to Show answer" }),
+        box = await page.locator(".reveal-track").boundingBox();
+      await handle.hover();
+      await page.mouse.down();
+      await page.mouse.move(box!.x + box!.width * 0.95, box!.y + 24, {
+        steps: 8,
+      });
+      await page.mouse.up();
+    } else await trigger.click();
+    await expect(dialog.locator(".katex")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.press("Enter");
+    await expect(dialog).toBeVisible();
+    await page.getByRole("button", { name: "Close dialog" }).click();
+    expect(writes).toHaveLength(0);
+    await expect(
+      page.getByLabel("Content type *", { exact: true }),
+    ).toBeDisabled();
+    if (gesture === "tap") {
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      await trigger.click();
+      await page.screenshot({ path: "test-results/button-reveal-mobile.png" });
+      const accessibility = await new AxeBuilder({ page })
+        .include('[role="dialog"]')
+        .analyze();
+      expect(
+        accessibility.violations.filter((v) =>
+          ["serious", "critical"].includes(v.impact || ""),
+        ),
+      ).toEqual([]);
+    }
+  });
+test("button metadata and reveal edits use separate IDs without nested updates", async ({
+  page,
+}) => {
+  await builder(page, {
+    id: 40,
+    content_type: "button",
+    media_metadata: { label: "Show answer", gesture: "tap" },
+    reveal_block: {
+      id: 41,
+      content_type: "text",
+      text_type: "formula",
+      content: "x^2",
+      is_published: true,
+    },
+  });
+  const edits: { id: string; body: RecordData }[] = [];
+  await page.route("**/api/v1/tutor/content/mini-lesson-blocks/*", (route) => {
+    edits.push({
+      id: route.request().url().split("/").at(-1)!,
+      body: route.request().postDataJSON(),
+    });
+    return route.fulfill({ json: { success: true, data: {} } });
+  });
+  await page
+    .getByLabel("Button label *", { exact: true })
+    .fill("Worked answer");
+  await page.getByLabel("Content", { exact: true }).fill("y^2");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect.poll(() => edits.length).toBe(2);
+  expect(edits[0]).toMatchObject({
+    id: "40",
+    body: { media_metadata: { label: "Worked answer", gesture: "tap" } },
+  });
+  expect(edits[0].body).not.toHaveProperty("reveal");
+  expect(edits[0].body).not.toHaveProperty("content_type");
+  expect(edits[1]).toMatchObject({ id: "41", body: { content: "y^2" } });
+});
+
+test("button audio creation nests the verified upload token without a public media URL", async ({
+  page,
+}) => {
+  const { writes } = await builder(page);
+  await page.route(
+    "**/api/v1/tutor/content/mini-lesson-blocks/audio-uploads",
+    (r) =>
+      r.fulfill({
+        json: {
+          success: true,
+          data: {
+            method: "PUT",
+            upload_url: "https://audio.example.test/button-upload",
+            upload_token: "reveal-token",
+            headers: { "Content-Type": "audio/wav" },
+            max_size_bytes: 125829120,
+          },
+        },
+      }),
+  );
+  await page.route("https://audio.example.test/button-upload", (r) =>
+    r.fulfill({ status: 200, body: "" }),
+  );
+  await page
+    .getByLabel("Content type *", { exact: true })
+    .selectOption("button");
+  await page
+    .getByLabel("Button label *", { exact: true })
+    .fill("Hear explanation");
+  await page
+    .getByLabel("Content type *", { exact: true })
+    .selectOption("audio");
+  await page.getByLabel("Audio title", { exact: true }).fill("Explanation");
+  await page.getByLabel("Audio file", { exact: true }).setInputFiles({
+    name: "explain.wav",
+    mimeType: "audio/wav",
+    buffer: Buffer.from("fixture"),
+  });
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({
+    content_type: "button",
+    reveal: {
+      content_type: "audio",
+      upload_token: "reveal-token",
+      media_metadata: { title: "Explanation" },
+    },
+  });
+  expect(writes[0].reveal as RecordData).not.toHaveProperty("media_url");
+});
+test("audio reveal uses its own private playback ID only on demand and cleans up on close", async ({
+  page,
+}) => {
+  await builder(page, {
+    id: 40,
+    content_type: "button",
+    media_metadata: { label: "Hear answer", gesture: "tap" },
+    reveal_block: {
+      id: 41,
+      content_type: "audio",
+      media_metadata: { title: "Answer", format: "wav", duration_seconds: 10 },
+      audio_file: { version: 1 },
+    },
+  });
+  let calls = 0;
+  await page.route(
+    "**/api/v1/tutor/content/mini-lesson-blocks/41/audio-url",
+    (r) => {
+      calls++;
+      return r.fulfill({
+        status: 403,
+        json: { success: false, error: { message: "Preview unavailable" } },
+      });
+    },
+  );
+  expect(calls).toBe(0);
+  await page
+    .locator(".button-reveal")
+    .getByRole("button", { name: "Hear answer", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Hear answer", exact: true });
+  await dialog.getByRole("button", { name: "Play audio", exact: true }).click();
+  await expect.poll(() => calls).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await page
+    .locator(".button-reveal")
+    .getByRole("button", { name: "Hear answer", exact: true })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Hear answer", exact: true })
+      .getByRole("alert"),
+  ).toHaveCount(0);
+});
+
+test("new button drafts can return to ordinary types and preserve the preceding text draft", async ({
+  page,
+}) => {
+  const { writes } = await builder(page);
+  const content = page.getByRole("textbox", { name: "Content", exact: true });
+  await content.fill("Keep this explanation");
+  await page
+    .getByLabel("Content type *", { exact: true })
+    .selectOption("button");
+  await page.getByLabel("Block type", { exact: true }).selectOption("text");
+  await expect(
+    page.getByRole("textbox", { name: "Content", exact: true }),
+  ).toHaveText("Keep this explanation");
+  await expect(page.getByLabel("Content type *", { exact: true })).toHaveValue(
+    "text",
+  );
+  await page
+    .getByLabel("Content type *", { exact: true })
+    .selectOption("button");
+  await page.getByLabel("Block type", { exact: true }).selectOption("image");
+  await expect(page.getByLabel("Button label *", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(page.getByLabel("Content type *", { exact: true })).toHaveValue(
+    "image",
+  );
+  expect(writes).toHaveLength(0);
+  await page
+    .getByLabel("Media url", { exact: true })
+    .fill("https://example.org/image.png");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({
+    content_type: "image",
+    media_url: "https://example.org/image.png",
+  });
+  expect(writes[0]).not.toHaveProperty("reveal");
 });

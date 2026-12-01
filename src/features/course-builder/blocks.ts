@@ -178,6 +178,9 @@ export function blockPayload(
 }
 export function blockTitle(data: RecordData) {
   return (
+    (data.content_type === "button"
+      ? str(object(data.media_metadata).label)
+      : "") ||
     (data.content_type === "audio"
       ? str(object(data.media_metadata).title)
       : "") ||
